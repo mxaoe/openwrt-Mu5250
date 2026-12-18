@@ -18,6 +18,8 @@
   let sigDur = '60';
   let sigLim = '2000';
   let sigMode = 'all';
+  let sigProfile = 'eco';
+  let sigIdleUs = '';
   let sigFltRat = 'all';
   let sigFltLayer = 'all';
   let sigFltDir = 'all';
@@ -75,7 +77,7 @@
   let screenOptimistic = null;
   let screenOptimisticUntil = 0;
 
-  // ---------- BROWSER WEBAUDIO <-> WSS 8kHz VOICE ENGINE ----------
+  // ---------- BROWSER WEBAUDIO <-> WSS 16kHz HD VOICE ENGINE ----------
   const voiceAudio = {
     ws: null,
     pingTimer: null,
@@ -99,7 +101,7 @@
     active: false,
     sawInCall: false,
     nextPlayTime: 0,
-    ulBuf: new Int16Array(160),
+    ulBuf: new Int16Array(320),
     ulPos: 0,
     posFrac: 0
   };
@@ -108,14 +110,14 @@
     'class U60VoiceCapture extends AudioWorkletProcessor {',
     '  constructor() {',
     '    super();',
-    '    this.buf = new Int16Array(160);',
+    '    this.buf = new Int16Array(320);',
     '    this.pos = 0;',
     '    this.frac = 0;',
     '  }',
     '  process(inputs) {',
     '    const ch = inputs && inputs[0] && inputs[0][0];',
     '    if (!ch || !ch.length) return true;',
-    '    const ratio = (sampleRate || 48000) / 8000.0;',
+    '    const ratio = (sampleRate || 48000) / 16000.0;',
     '    let p = this.frac;',
     '    while (p < ch.length) {',
     '      const i0 = p | 0;',
@@ -127,7 +129,7 @@
     '      let s = sum / (i1 - i0);',
     '      if (s > 1) s = 1; else if (s < -1) s = -1;',
     '      this.buf[this.pos++] = s < 0 ? (s * 32768) : (s * 32767);',
-    '      if (this.pos >= 160) {',
+    '      if (this.pos >= 320) {',
     '        const out = new Int16Array(this.buf);',
     '        this.port.postMessage(out.buffer, [out.buffer]);',
     '        this.pos = 0;',
@@ -269,9 +271,9 @@
     updateCallFloat();
   }
 
-  function pushFloatTo8k(input, inRate) {
+  function pushFloatTo16k(input, inRate) {
     if (!voiceAudio.ws || voiceAudio.ws.readyState !== 1) return;
-    const ratio = (inRate || 48000) / 8000.0;
+    const ratio = (inRate || 48000) / 16000.0;
     let pos = voiceAudio.posFrac;
     while (pos < input.length) {
       const i0 = Math.floor(pos);
@@ -280,7 +282,7 @@
       for (let k = i0; k < i1; k++) sum += input[k];
       const s = Math.max(-1, Math.min(1, sum / (i1 - i0)));
       voiceAudio.ulBuf[voiceAudio.ulPos++] = s < 0 ? (s * 32768) : (s * 32767);
-      if (voiceAudio.ulPos >= 160) {
+      if (voiceAudio.ulPos >= 320) {
         voiceAudio.ulFrames = (voiceAudio.ulFrames || 0) + 1;
         if (!voiceAudio.micReady && voiceAudio.active) voiceAudio.micReady = true;
         const pkt = new Int16Array(voiceAudio.ulBuf);
@@ -328,7 +330,7 @@
     let ctx = null;
     try {
       ctx = new AC();
-      const tb = ctx.createBuffer(1, 1, 8000);
+      const tb = ctx.createBuffer(1, 1, 16000);
       const ts = ctx.createBufferSource();
       ts.buffer = tb;
       ts.connect(ctx.destination);
@@ -367,16 +369,16 @@
         }
         let baseUs = Math.round(((window.performance && performance.now) ? performance.now() : Date.now()) * 1000);
         if (baseUs <= voiceAudio.dlPtsUs) baseUs = voiceAudio.dlPtsUs + 10000;
-        const step = 80;
+        const step = 160;
         for (let off = 0; off < pcm16.length; off += step) {
           const len = Math.min(step, pcm16.length - off);
           const f32 = new Float32Array(len);
           for (let i = 0; i < len; i++) f32[i] = pcm16[off + i] / 32768.0;
-          const tsUs = baseUs + Math.round((off * 1000000) / 8000);
+          const tsUs = baseUs + Math.round((off * 1000000) / 16000);
           voiceAudio.dlPtsUs = tsUs;
           const ad = new AD({
             format: 'f32-planar',
-            sampleRate: 8000,
+            sampleRate: 16000,
             numberOfFrames: len,
             numberOfChannels: 1,
             timestamp: tsUs,
@@ -397,7 +399,7 @@
     }
     try {
       if (voiceAudio.ctx.state === 'suspended') voiceAudio.ctx.resume().catch(() => {});
-      const abuf = voiceAudio.ctx.createBuffer(1, pcm16.length, 8000);
+      const abuf = voiceAudio.ctx.createBuffer(1, pcm16.length, 16000);
       const ch = abuf.getChannelData(0);
       for (let i = 0; i < pcm16.length; i++) ch[i] = pcm16[i] / 32768.0;
       const now = voiceAudio.ctx.currentTime;
@@ -495,7 +497,7 @@
                 voiceAudio.micReady = true;
                 resolve(true);
               }
-              pushFloatTo8k(e.inputBuffer.getChannelData(0), inRate);
+              pushFloatTo16k(e.inputBuffer.getChannelData(0), inRate);
             };
             try { src.connect(proc); } catch (ce1) {}
             try {
@@ -625,14 +627,14 @@
                 if (n > 0) {
                   const f = new Float32Array(n);
                   for (let k = 0; k < n; k++) f[k] = dv.getInt16(k * channels * 2, true) / 32768.0;
-                  pushFloatTo8k(f, inRate);
+                  pushFloatTo16k(f, inRate);
                 }
               } else {
                 const n = Math.floor(aBytes / (4 * channels));
                 if (n > 0) {
                   const f = new Float32Array(n);
                   for (let k = 0; k < n; k++) f[k] = dv.getFloat32(k * channels * 4, true);
-                  pushFloatTo8k(f, inRate);
+                  pushFloatTo16k(f, inRate);
                 }
               }
               if (!settled) {
@@ -741,7 +743,7 @@
 
         if (mySession !== voiceAudioSessionId) return false;
 
-        // 2. Clean up any pre-existing mic/uplink state before opening Microphone + 8 kHz Uplink
+        // 2. Clean up any pre-existing mic/uplink state before opening Microphone + 16 kHz Uplink
         cleanupVoiceUplink();
         voiceAudio.ulFrames = 0;
         const stream = await acquireAppMicStream();
@@ -1259,7 +1261,7 @@
           <div class="mini-stat">
             <div class="mini-lbl">OpenClash</div>
             <div class="mini-val" style="font-size:14px;color:${prx.running ? '#34d399' : '#94a3b8'};" id="hm-oc-val">${prx.running ? '运行中' : '未运行'}</div>
-            <div class="muted" id="hm-oc-sub">${esc((prx.mode || 'rule').toUpperCase())} 模式</div>
+            <div class="muted" id="hm-oc-sub">${esc(fmtHomeOcSub(prx, state && state.system && state.system.ipa_accel))}</div>
           </div>
           <div class="mini-stat">
             <div class="mini-lbl">功耗 / 温度</div>
@@ -1344,7 +1346,7 @@
       ocValEl.textContent = prx.running ? '运行中' : '未运行';
       ocValEl.style.color = prx.running ? '#34d399' : '#94a3b8';
     }
-    setTxt('hm-oc-sub', ((prx.mode || 'rule').toUpperCase()) + ' 模式');
+    setTxt('hm-oc-sub', fmtHomeOcSub(prx, state && state.system && state.system.ipa_accel));
     setTxt('hm-pwr-val', fmtPowerW(p.power_w));
     setTxt('hm-pwr-mdm', '基带 ' + (p.temp_mdm_c ?? '--') + '°C');
     setTxt('hm-pwr-bat', '电池 ' + (p.temp_bat_c ?? '--') + '°C');
@@ -1379,24 +1381,67 @@
     })[reason] || reason || '就绪 · 点击开始抓取';
   }
 
+  function sigMetricText(st) {
+    if (!st.by_log_id) return '';
+    const lines = ['耗时 µs：P50 / P99 / 最大值（样本数）'];
+    const names = { global_gap: '全局槽间隔', burst_gap: '连续轮询间隔', idle_gap: '经过等待的间隔',
+      global_query: '全局查询', dedicated_query: '专槽查询', poll: '整轮查询' };
+    for (const k of Object.keys(names)) {
+      if (!st[k + '_samples']) continue;
+      lines.push(names[k] + '：' + st[k + '_p50_us'] + ' / ' + st[k + '_p99_us'] + ' / ' +
+        st[k + '_max_us'] + '（' + st[k + '_samples'] + '）');
+    }
+    lines.push('耗时分位取最近 1024 个样本；最大值和计数为全程。');
+    if (st.diag_enabled) lines.push('单次 DIAG 回调观测峰值：' + st.diag_batch_max);
+    if (st.diag_enabled && st.diag_ambiguous != null) lines.push('已匹配中存在多候选或仅前缀匹配：' + st.diag_ambiguous);
+    if (st.diag_delay_p50_ms != null) lines.push('匹配时差 DIAG − ZLOG（ms）P50 / P99：' +
+      st.diag_delay_p50_ms + ' / ' + st.diag_delay_p99_ms);
+    lines.push('', '日志 ID：ZLOG / DCI / AUX 明文 · 匹配 / 未匹配');
+    for (const id of Object.keys(st.by_log_id)) {
+      const x = st.by_log_id[id];
+      lines.push(id + '：' + x.zlog_records + ' / ' + x.dci_records + ' / ' + x.aux_records +
+        ' · ' + (x.diag_observed ? x.zlog_matched + ' / ' + x.zlog_missed : '—'));
+    }
+    lines.push('未匹配不等于空口丢包。');
+    return lines.join('\n');
+  }
+
+  const sigProfiles = {
+    eco: { label: '省电', wait: 1500 },
+    balanced: { label: '均衡', wait: 750 },
+    performance: { label: '高性能', wait: 250 }
+  };
+
+  function sigProfileStatus(st) {
+    const p = sigProfiles[st.capture_profile];
+    const wait = st.idle_wait_us;
+    const warming = st.prewarm_count != null || st.prewarm_active;
+    return (p ? ` · ${p.label}` : '') + (wait != null ? ` · 空闲等待 ${wait} µs` : '') +
+      (warming ? ` · ${st.running && st.prewarm_active ? '采集预热中' : '采集预热'} ${Number(st.prewarm_count || 0)} 次` : '');
+  }
+
   function sigModeLabel(mode) {
     return ({
       all: '全量 RRC + NAS',
-      nas: '仅明文 NAS',
+      nas: '4G + 5G · 独立 NAS',
       rrc: '仅 RRC 空口',
       nr: '仅 5G NR',
+      nr_nas: '5G NR · 独立 NAS',
+      nr_rrc: '5G NR · 仅 RRC',
       lte: '仅 4G LTE'
     })[mode] || '全量 RRC + NAS';
   }
 
   function sigModeHint(mode) {
     return ({
-      all: '最高频抓取全部 4G/5G RRC 与 NAS（高速突发下 RRC 可能覆盖共享槽位中的明文 NAS）',
-      nas: '仅抓取独立 NAS 钩子（B80A/B80B/B800/B0EC/B0ED/B0E2/B0E3）以防被 RRC 覆写；注意：仅随 rrcSetupComplete/ULInformationTransfer 携带的 NAS 需用全量模式抓取',
-      rrc: '仅捕获 4G/5G RRC 空口信令（B821/B0C0），减少非空口轮询开销',
+      all: '全量抓取 4G/5G RRC 与 NAS（4G 自动走 DCI 明文队列；5G 突发下 NR RRC 仍可能覆写共享槽内同毫秒明文 NAS）',
+      nas: '仅抓取独立 NAS 钩子（5G B80A/B80B/B800 独占 ZLOG 防 RRC 覆写 + 4G DCI NAS）；仅随 NR rrcSetupComplete/ULInformationTransfer 携带的 NAS 需用全量模式',
+      rrc: '仅捕获 4G/5G RRC 空口信令（5G ZLOG B821 + 4G DCI B0C0），减少非空口轮询开销',
       nr: '仅捕获 5G NR（NR RRC + 5GMM/5GSM），排除 4G 干扰',
-      lte: '仅捕获 4G LTE（LTE RRC + EMM/ESM），排除 5G 干扰'
-    })[mode] || '最高频抓取全部 4G/5G RRC 与 NAS';
+      nr_nas: '只订阅 5GMM / 5GSM 独立日志，不订阅 B821 或 LTE。仅由 RRC 携带的 NAS 可能缺失。',
+      nr_rrc: '只订阅 NR RRC（B821），不轮询 NAS 专槽。解码器仍会尝试展开 RRC 内嵌的 NAS。',
+      lte: '仅捕获 4G LTE（纯 DCI 明文队列，无 1016 B 截断且零 QMI 轮询开销）'
+    })[mode] || '全量抓取 4G/5G RRC 与 NAS';
   }
 
   function fmtHexDump(hex) {
@@ -1520,10 +1565,17 @@
       const encLabel = r.security_header_type === 4
         ? 'SHT=4 新上下文加密'
         : (r.security_header_type === 2 ? 'SHT=2 加密' : '加密头');
-      const statusBadge = r.diag_observed
+      const statusBadge = r.dropped_in_zlog
+        ? '<span class="badge b-amber">仅日志头 · 未匹配</span>'
+        : (r.diag_observed
         ? '<span class="badge b-gray">仅 DIAG 日志头</span>'
+        : (r.incomplete_segments
+        ? `<span class="badge b-amber" title="missing_mask=0x${Number(r.missing_mask || 0).toString(16)}">分段缺片</span>`
+        : (r.truncated
+        ? '<span class="badge b-amber">已截断</span>'
         : (isDecrypted ? '<span class="badge b-green">已解密</span>'
-        : (isEnc ? `<span class="badge b-amber" title="${esc(r.security_header_label || '')}">${encLabel}</span>` : ''));
+        : (isEnc ? `<span class="badge b-amber" title="${esc(r.security_header_label || '')}">${encLabel}</span>` : '')))));
+      const chanBadge = window.U60SignalFlow ? `<span class="muted">${esc(window.U60SignalFlow.evidence(r))}</span>` : '';
       return `
         <div class="sig-item" data-seq="${r.seq}">
           <div class="row-between">
@@ -1532,7 +1584,7 @@
               <span class="badge ${r.rat === 'NR' ? 'b-purp' : 'b-blue'}">${esc(r.rat || '--')}</span>
               ${dirBadge}
               <span class="sig-mono" style="color:#cbd5e1;">${esc((r.layer || '--') + ' / ' + (r.channel || '--'))}</span>
-              ${statusBadge}
+              ${statusBadge}${chanBadge}
             </div>
             <span class="sig-mono muted">${esc(fmtSigTime(r.ts_ms))}</span>
           </div>
@@ -1548,12 +1600,14 @@
   }
 
   function bindSigItemClicks() {
+    const captureIds = new Map(sigItems.map(r => [Number(r.seq), r.capture_id]));
     document.querySelectorAll('.sig-item[data-seq]').forEach(el => {
-      el.onclick = () => openSigDetailSheet(Number(el.dataset.seq));
+      const seq = Number(el.dataset.seq);
+      el.onclick = () => openSigDetailSheet(seq, captureIds.get(seq));
     });
   }
 
-  async function openSigDetailSheet(seq) {
+  async function openSigDetailSheet(seq, captureId) {
     if (!seq || sigDetailBusy) return;
     sigDetailBusy = true;
     const reqId = ++sigDetailReqId;
@@ -1589,6 +1643,9 @@
         return;
       }
       const rec = res.record || {};
+      if (captureId && rec.capture_id !== captureId) {
+        toast('采集会话已切换，请重新选择记录', true); closeSheet(); return;
+      }
       const det = res.detail || {};
       const navList = getFilteredSigItems();
       const idx = navList.findIndex(x => Number(x.seq) === Number(rec.seq));
@@ -1628,13 +1685,16 @@
           ${Array.isArray(rec.five_qi) && rec.five_qi.length ? `<div class="sig-meta-cell"><small>5QI</small><span>${esc(rec.five_qi.join(', '))}</span></div>` : ''}
           ${(det.psi ?? rec.psi) != null ? `<div class="sig-meta-cell"><small>PDU 会话 ID</small><span>${esc(String(det.psi ?? rec.psi))}</span></div>` : ''}
           ${(det.pti ?? rec.pti) != null ? `<div class="sig-meta-cell"><small>PTI</small><span>${esc(String(det.pti ?? rec.pti))}</span></div>` : ''}
-          ${(det.cause_code ?? rec.cause_code) != null ? `<div class="sig-meta-cell"><small>5GSM cause</small><span>#${esc(String(det.cause_code ?? rec.cause_code))} ${esc(det.cause_text || rec.cause_text || '未知原因')}</span></div>` : ''}
+          ${window.U60SignalFlow ? `<div class="sig-meta-cell"><small>来源 / 证据</small><span>${esc(window.U60SignalFlow.evidence({...rec,...det}))}</span></div>` : ''}
+          ${det.rrc_tx != null ? `<div class="sig-meta-cell"><small>RRC 事务 ID</small><span>${esc(String(det.rrc_tx))}</span></div>` : ''}
+          ${(det.cause_code ?? rec.cause_code) != null ? `<div class="sig-meta-cell"><small>NAS 原因码</small><span>#${esc(String(det.cause_code ?? rec.cause_code))} ${esc(det.cause_text || rec.cause_text || '未知原因')}</span></div>` : ''}
           ${rec.recv_mono_ms != null ? `<div class="sig-meta-cell"><small>主机接收时间（单调毫秒）</small><span>${esc(String(rec.recv_mono_ms))}</span></div>` : ''}
           <div class="sig-meta-cell"><small>制式 / 方向</small><span class="sig-mono">${esc(rec.rat || '--')} · ${rec.direction === 'downlink' ? '下行' : (rec.direction === 'uplink' ? '上行' : esc(rec.direction || '--'))}</span></div>
           <div class="sig-meta-cell"><small>协议层 / 信道</small><span class="sig-mono">${esc((rec.layer || '--') + ' / ' + (rec.channel || '--'))}</span></div>
           ${shtLabel ? `<div class="sig-meta-cell"><small>NAS 安全头 (SHT)</small><span>${esc(shtLabel)}</span></div>` : ''}
           <div class="sig-meta-cell"><small>PCI / ARFCN</small><span class="sig-mono">${(rec.pci || rec.arfcn) ? esc((rec.pci ?? '--') + ' / ' + (rec.arfcn ?? '--')) : '--'}</span></div>
-          <div class="sig-meta-cell"><small>LogID / 长度</small><span class="sig-mono">0x${esc(rec.log_id || '--')} · ${esc(rec.diag_observed ? '载荷不可用' : payloadLength)}</span></div>
+          <div class="sig-meta-cell"><small>LogID / 长度</small><span class="sig-mono">0x${esc(rec.log_id || '--')}${rec.source === 'diag_dci' ? ' (DCI)' : ''} · ${esc(rec.diag_observed ? '载荷不可用' : payloadLength)}</span></div>
+          ${rec.incomplete_segments ? `<div class="sig-meta-cell"><small>分段 / 缺片</small><span class="sig-mono">0x${Number(rec.seg_mask || 0).toString(16)} / 缺 0x${Number(rec.missing_mask || 0).toString(16)}</span></div>` : ''}
         </div>
         ${rec.diag_observed && rec.diag_seq != null ? `<div class="muted">DIAG 序号 ${esc(String(rec.diag_seq))}${(rec.diag_item_len ?? rec.declared_payload_len) != null ? ` · 日志项长度 ${Number(rec.diag_item_len ?? rec.declared_payload_len)} B` : ''}</div>` : ''}
         ${warnMsg ? `<div class="sig-warn-banner">${esc(warnMsg)}</div>` : ''}
@@ -1667,8 +1727,8 @@
         b.onclick = () => renderPane(b.dataset.sdtab);
       });
       document.getElementById('sig-det-close').onclick = closeSheet;
-      if (prevSeq) document.getElementById('sig-prev-btn').onclick = () => openSigDetailSheet(prevSeq);
-      if (nextSeq) document.getElementById('sig-next-btn').onclick = () => openSigDetailSheet(nextSeq);
+      if (prevSeq) document.getElementById('sig-prev-btn').onclick = () => openSigDetailSheet(prevSeq, rec.capture_id);
+      if (nextSeq) document.getElementById('sig-next-btn').onclick = () => openSigDetailSheet(nextSeq, rec.capture_id);
       document.getElementById('sig-copy-btn').onclick = async () => {
         const rawCopy = curDTab === 'hex' ? hexRaw : (curDTab === 'json' ? jsonRaw : (textRaw || jsonRaw));
         const ok = await copyText(rawCopy);
@@ -1697,13 +1757,19 @@
     }
     const statEl = document.getElementById('sig-live-stats');
     if (statEl) {
+      const dci = st.dci_enabled ? ` · 4G DCI ${Number(st.dci_records || 0)} 条` : '';
       const diag = st.diag_enabled
-        ? ` · DIAG 回调 ${Number(st.diag_callbacks || 0)} / 有效帧 ${Number(st.diag_valid_frames || 0)} / 记录 ${Number(st.diag_observed || 0)}` : '';
-      const mask = st.diag_enabled && st.diag_mask_acks != null
-        ? ` · 掩码应答 ${Number(st.diag_mask_acks)} / 拒绝 ${Number(st.diag_mask_rejected || 0)}` : '';
+        ? ` · DIAG 观测 ${Number(st.diag_observed || 0)}（匹配 ${Number(st.zlog_matched || 0)} / 仅日志头 ${Number(st.zlog_missed || 0)}）` : '';
+      const p99 = st.global_gap_samples ? ` · 全局槽间隔 P99 ${st.global_gap_p99_us} µs` : (st.poll_p99_us ? ` · 轮询 P99 ${Number(st.poll_p99_us)} µs` : '');
+      const rdrop = st.ring_dropped ? ` · 环丢弃 ${Number(st.ring_dropped)}` : '';
       const dropped = st.diag_queue_dropped ? ` · DIAG 队列丢弃 ${Number(st.diag_queue_dropped)}` : '';
       const shutdown = st.diag_shutdown_timeout ? ' · DIAG 退出超时' : '';
-      statEl.textContent = `模式 ${sigModeLabel(activeMode)} · 已捕获 ${Number(st.count || 0)} 条 · 原始 ${fmtBytes(st.raw_bytes || 0)} · 错误 ${Number(st.errors || 0)}${diag}${mask}${dropped}${shutdown}`;
+      statEl.textContent = `模式 ${sigModeLabel(activeMode)}${sigProfileStatus(st)} · 输出 ${Number(st.count || 0)} 条记录 · 原始 ${fmtBytes(st.raw_bytes || 0)} · 错误 ${Number(st.errors || 0)}${dci}${diag}${p99}${rdrop}${dropped}${shutdown}`;
+    }
+    const metrics = document.getElementById('sig-metrics');
+    if (metrics) {
+      metrics.hidden = !st.by_log_id;
+      metrics.querySelector('pre').textContent = sigMetricText(st);
     }
     const decEl = document.getElementById('sig-dec-pill');
     if (decEl) {
@@ -1751,6 +1817,19 @@
       if (running && st.capture_mode) modeSel.value = st.capture_mode;
       modeSel.disabled = running || sigBusy;
     }
+    const profileSel = document.getElementById('sig-profile-sel');
+    const idleInput = document.getElementById('sig-idle-us');
+    if (profileSel && idleInput) {
+      if (running && sigProfiles[st.capture_profile]) {
+        sigProfile = profileSel.value = st.capture_profile;
+        if (st.idle_wait_us != null && Number(st.idle_wait_us) !== (sigIdleUs === '' ? sigProfiles[sigProfile].wait : Number(sigIdleUs))) {
+          sigIdleUs = Number(st.idle_wait_us) === sigProfiles[sigProfile].wait ? '' : String(st.idle_wait_us);
+          idleInput.value = sigIdleUs;
+        }
+      }
+      idleInput.placeholder = `默认 ${sigProfiles[sigProfile].wait}`;
+      profileSel.disabled = idleInput.disabled = running || sigBusy;
+    }
     const modeHintEl = document.getElementById('sig-mode-hint');
     if (modeHintEl) modeHintEl.textContent = sigModeHint((modeSel && modeSel.value) || activeMode);
     const clrBtn = document.getElementById('sig-clear-btn');
@@ -1760,6 +1839,8 @@
     const expPcapBtn = document.getElementById('sig-export-pcap-btn');
     if (expPcapBtn) expPcapBtn.disabled = !Number(st.count || 0);
     syncSigPciSelect();
+    if (window.U60SignalFlow) window.U60SignalFlow.mount(document.getElementById('sig-flow'),
+      document.getElementById('sig-raw-view'), sigItems, st, openSigDetailSheet);
 
     const shownEl = document.getElementById('sig-shown-cnt');
     const filtered = getFilteredSigItems();
@@ -1769,7 +1850,7 @@
 
     const listEl = document.getElementById('sig-list');
     if (listEl && Date.now() >= sigHoldUntil) {
-      const h = filtered.map(r => `${r.capture_id}:${r.seq}:${r.name}:${r.inferred_name || ''}:${r.security_header_type ?? ''}:${r.nas_decrypted ? 1 : 0}:${r.diag_seq ?? ''}:${r.direction}:${r.length}`).join('|') + `|run:${running}|cnt:${(sigItems || []).length}`;
+      const h = filtered.map(r => `${r.capture_id}:${r.seq}:${r.name}:${r.inferred_name || ''}:${r.security_header_type ?? ''}:${r.nas_decrypted ? 1 : 0}:${r.diag_seq ?? ''}:${r.direction}:${r.length}:${r.decoded}:${r.parent_seq}`).join('|') + `|run:${running}|cnt:${(sigItems || []).length}`;
       if (h !== lastSigHash) {
         lastSigHash = h;
         listEl.innerHTML = renderSigListHtml();
@@ -1816,6 +1897,11 @@
     }
   }
 
+  function nbrBlockedText(nd) {
+    if (nd && nd.busy) return '信令采集正在使用 DIAG 通道，结束后将自动恢复邻区测量';
+    return nd && nd.sweep_blocked ? '信令采集期间不可全频扫描' : '';
+  }
+
   function renderNbrListHtml(nd) {
     const allCells = (nd && nd.cells) || [];
     const cells = allCells.filter(c => {
@@ -1826,7 +1912,7 @@
     });
     if (!cells.length) {
       const msg = nbrStreaming
-        ? (nbrFilter === 'inter'
+        ? (nd && nd.busy ? '等待 DIAG 通道释放...' : nbrFilter === 'inter' && !(nd && nd.sweep_blocked)
             ? '连接态下基站未下发跨频段测量，点右上角「全频扫描」即可主动探测全频段异频小区'
             : '正在实时订阅 SDX75 多频段 QSH 测量流 (约 1 秒)...')
         : '实时扫描已暂停';
@@ -1957,7 +2043,8 @@
                 <span class="sig-dot ${running ? 'live' : ''}" id="sig-live-dot"></span>
                 <h3 class="sec-title" style="margin:0;" id="sig-live-title">${esc(running ? '信令抓取运行中' : sigReasonLabel(sst.reason))}</h3>
               </div>
-              <div class="muted sig-mono" id="sig-live-stats" style="margin-top:4px;">已捕获 ${Number(sst.count || 0)} 条 · 原始 ${fmtBytes(sst.raw_bytes || 0)} · 错误 ${Number(sst.errors || 0)}</div>
+              <div class="muted sig-mono" id="sig-live-stats" style="margin-top:4px;">输出 ${Number(sst.count || 0)} 条记录 · 原始 ${fmtBytes(sst.raw_bytes || 0)} · 错误 ${Number(sst.errors || 0)}</div>
+              <details id="sig-metrics" hidden><summary>采样间隔与分日志统计</summary><pre style="overflow:auto;font-size:12px;"></pre></details>
             </div>
             <span class="sig-dec-pill ${sst.decoder_warm ? 'ready' : ''}" id="sig-dec-pill">${sst.decoder_warm ? `pycrate 就绪 · 缓存 ${Number(sst.decoder_cache_entries || 0)}` : '解码预热中…'}</span>
           </div>
@@ -1967,13 +2054,26 @@
           <div style="margin-bottom:8px;">
             <select id="sig-mode-sel" class="ios-select" style="width:100%;padding:8px 10px;font-size:14px;" ${running ? 'disabled' : ''}>
               <option value="all" ${sigMode === 'all' ? 'selected' : ''}>模式：全量 RRC + NAS</option>
-              <option value="nas" ${sigMode === 'nas' ? 'selected' : ''}>模式：仅明文 NAS（防 RRC 覆写）</option>
+              <option value="nas" ${sigMode === 'nas' ? 'selected' : ''}>模式：4G + 5G · 独立 NAS</option>
               <option value="rrc" ${sigMode === 'rrc' ? 'selected' : ''}>模式：仅 RRC 空口</option>
               <option value="nr" ${sigMode === 'nr' ? 'selected' : ''}>模式：仅 5G NR</option>
+              <option value="nr_nas" ${sigMode === 'nr_nas' ? 'selected' : ''}>模式：5G NR · 独立 NAS</option>
+              <option value="nr_rrc" ${sigMode === 'nr_rrc' ? 'selected' : ''}>模式：5G NR · 仅 RRC</option>
               <option value="lte" ${sigMode === 'lte' ? 'selected' : ''}>模式：仅 4G LTE</option>
             </select>
             <div id="sig-mode-hint" class="muted" style="font-size:11.5px;margin-top:4px;line-height:1.45;">${esc(sigModeHint(sigMode))}</div>
           </div>
+          <div class="grid-2" style="margin-bottom:4px;">
+            <label style="min-width:0;">轮询策略
+              <select id="sig-profile-sel" class="ios-select" style="width:100%;padding:8px;font-size:14px;" ${running || sigBusy ? 'disabled' : ''}>
+                ${Object.entries(sigProfiles).map(([key, p]) => `<option value="${key}" ${sigProfile === key ? 'selected' : ''}>${p.label} · ${p.wait} µs</option>`).join('')}
+              </select>
+            </label>
+            <label style="min-width:0;">空闲等待（µs）
+              <input id="sig-idle-us" class="ios-input" type="text" inputmode="numeric" style="width:100%;box-sizing:border-box;padding:8px;font-size:14px;" placeholder="默认 ${sigProfiles[sigProfile].wait}" value="${esc(sigIdleUs)}" ${running || sigBusy ? 'disabled' : ''}>
+            </label>
+          </div>
+          <div class="muted" style="font-size:11.5px;margin-bottom:9px;">留空跟随策略，填写 0–5000 的整数可覆盖默认值。0 为持续轮询，功耗和发热较高。</div>
           <div class="grid-2" style="margin-bottom:9px;">
             <select id="sig-dur-sel" class="ios-select" style="padding:8px 10px;font-size:14px;" ${running ? 'disabled' : ''}>
               <option value="10" ${sigDur === '10' ? 'selected' : ''}>时长：10 秒</option>
@@ -1997,6 +2097,8 @@
         </section>
 
         <section class="card">
+          <div id="sig-flow"></div>
+          <div id="sig-raw-view">
           <div class="grid-2" style="margin-bottom:8px;gap:8px;">
             <select id="sig-flt-rat" class="ios-select" style="padding:7px 8px;font-size:13px;">
               <option value="all" ${sigFltRat === 'all' ? 'selected' : ''}>全部制式</option>
@@ -2022,6 +2124,7 @@
           <div id="sig-list" style="display:flex;flex-direction:column;gap:8px;">
             ${renderSigListHtml()}
           </div>
+          </div>
         </section>
       `;
       bindCellSubTabs();
@@ -2037,6 +2140,11 @@
         if (hintEl) hintEl.textContent = sigModeHint(sigMode);
       };
       document.getElementById('sig-dur-sel').onchange = (e) => { sigDur = e.target.value; };
+      document.getElementById('sig-profile-sel').onchange = (e) => {
+        sigProfile = e.target.value;
+        document.getElementById('sig-idle-us').placeholder = `默认 ${sigProfiles[sigProfile].wait}`;
+      };
+      document.getElementById('sig-idle-us').oninput = (e) => { sigIdleUs = e.target.value; };
       document.getElementById('sig-lim-sel').onchange = (e) => { sigLim = e.target.value; };
       document.getElementById('sig-flt-rat').onchange = (e) => { sigFltRat = e.target.value; lastSigHash = ''; patchSigLiveDom(); };
       document.getElementById('sig-flt-layer').onchange = (e) => { sigFltLayer = e.target.value; lastSigHash = ''; patchSigLiveDom(); };
@@ -2047,6 +2155,16 @@
 
       document.getElementById('sig-toggle-btn').onclick = async () => {
         if (sigBusy) return;
+        if (!sigStatus?.running) {
+          const idle = document.getElementById('sig-idle-us');
+          sigIdleUs = idle.value.trim();
+          if (sigIdleUs && (!/^\d+$/.test(sigIdleUs) || Number(sigIdleUs) > 5000)) {
+            idle.focus();
+            return toast('空闲等待需留空或填写 0–5000 的整数（µs）', true);
+          }
+          sigProfile = document.getElementById('sig-profile-sel').value;
+          idle.value = sigIdleUs;
+        }
         sigBusy = true;
         patchSigLiveDom();
         try {
@@ -2065,11 +2183,13 @@
             sigDur = document.getElementById('sig-dur-sel').value;
             sigLim = document.getElementById('sig-lim-sel').value;
             sigEpoch++;
-            const r = await api('sig_start', { duration: Number(sigDur), limit: Number(sigLim), mode: sigMode });
+            const params = { duration: Number(sigDur), limit: Number(sigLim), mode: sigMode, profile: sigProfile };
+            if (sigIdleUs !== '') params.idle_us = Number(sigIdleUs);
+            const r = await api('sig_start', params);
             sigEpoch++;
             if (r && r.ok) {
               sigStatus = Object.assign({}, sigStatus || {}, r);
-              toast(`已开始最高频信令抓取（${sigModeLabel(sigMode)}）`);
+              toast(`已开始信令抓取（${sigModeLabel(sigMode)}）`);
             } else {
               toast('启动失败: ' + ((r && r.error) || '未知错误'), true);
             }
@@ -2158,7 +2278,8 @@
     }
 
     if (cellSub === 'nbr') {
-      const sweeping = !!(nbrData && nbrData.sweeping) || (Date.now() < nbrSweepOptimisticUntil);
+      const blocked = nbrBlockedText(nbrData);
+      const sweeping = !blocked && (!!(nbrData && nbrData.sweeping) || (Date.now() < nbrSweepOptimisticUntil));
       const lockBannerHtml = (cl.nr_locked || cl.lte_locked)
         ? `<div id="nbr-lock-banner" style="margin-bottom:10px;padding:8px 12px;border-radius:10px;background:rgba(245,158,11,0.14);border:1px solid rgba(245,158,11,0.38);font-size:12px;color:#fcd34d;font-weight:600;">已锁定物理小区：${cl.nr_locked ? `5G NR PCI ${cl.nr_pci} · 频点 ${cl.nr_arfcn}` : `4G LTE PCI ${cl.lte_pci} · 频点 ${cl.lte_earfcn}`}</div>`
         : `<div id="nbr-lock-banner" style="display:none;"></div>`;
@@ -2167,11 +2288,11 @@
           <div class="row-between" style="margin-bottom:8px;align-items:flex-start;">
             <div>
               <h3 class="sec-title" style="margin:0;">邻区信号监测</h3>
-              <div class="muted" id="nbr-meta">实时测量（同频 / 异频 / 辅载波）</div>
+              <div class="muted" id="nbr-meta">${blocked || '实时测量（同频 / 异频 / 辅载波）'}</div>
             </div>
             <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
-              <button class="btn-primary" style="padding:6px 10px;font-size:12px;" id="nbr-sweep-btn" ${sweeping ? 'disabled' : ''}>${sweeping ? '扫描中...' : '全频扫描'}</button>
-              <button class="btn-soft" style="padding:6px 10px;font-size:12px;" id="nbr-toggle-btn">${nbrStreaming ? '暂停' : '启动'}</button>
+              <button class="btn-primary" style="padding:6px 10px;font-size:12px;" id="nbr-sweep-btn" ${sweeping || blocked ? 'disabled' : ''}>${sweeping ? '扫描中...' : '全频扫描'}</button>
+              <button class="btn-soft" style="padding:6px 10px;font-size:12px;" id="nbr-toggle-btn" ${nbrStreaming && nbrData && nbrData.busy ? 'disabled' : ''}>${nbrStreaming ? '暂停' : '启动'}</button>
               <button class="btn-danger" style="padding:6px 10px;font-size:12px;" id="nbr-unlock-btn">解锁</button>
             </div>
           </div>
@@ -2195,8 +2316,15 @@
         nbrSweepOptimisticUntil = Date.now() + 4000;
         const sbtn = document.getElementById('nbr-sweep-btn');
         if (sbtn) { sbtn.disabled = true; sbtn.textContent = '扫描中...'; }
-        toast('已启动全频段扫描（约 12 秒），完成后自动恢复原制式');
-        await api('neighbors_sweep', {});
+        const r = await api('neighbors_sweep', {}).catch(() => null) || {};
+        if (r.ok && !r.busy) {
+          toast('已启动全频段扫描（约 12 秒），完成后自动恢复原制式');
+        } else {
+          nbrSweepOptimisticUntil = 0;
+          const busy = r.error === 'signaling_active' || r.busy;
+          if (sbtn) { sbtn.disabled = !!busy; sbtn.textContent = '全频扫描'; }
+          toast(busy ? '信令采集期间不可全频扫描' : '全频扫描启动失败');
+        }
         pollNeighborsOnce();
       };
       document.getElementById('nbr-toggle-btn').onclick = async () => {
@@ -2532,9 +2660,9 @@
   // ---------- TAB 3: WI-FI 7 ----------
   function renderWifi() {
     const wf = (state && state.wifi) || {};
-    const r2 = (wf.radios && wf.radios['2g']) || { enabled: true, ssid: 'ZTE_U60Pro', key: '', channel: 11, htmode: 'EHT40', txpower: 23 };
-    const r5 = (wf.radios && wf.radios['5g']) || { enabled: true, ssid: 'ZTE_U60Pro', key: '', channel: 36, htmode: 'EHT80', txpower: 22 };
-    const r6 = (wf.radios && wf.radios['6g']) || { enabled: false, ssid: 'ZTE_U60Pro_6G', key: '', channel: 37, htmode: 'EHT320', txpower: 20 };
+    const r2 = (wf.radios && wf.radios['2g']) || { enabled: true, ssid: 'ZTE_U60Pro', key: '', channel: 11, htmode: 'EHT40', txpower: 30 };
+    const r5 = (wf.radios && wf.radios['5g']) || { enabled: true, ssid: 'ZTE_U60Pro', key: '', channel: 36, htmode: 'EHT80', txpower: 30 };
+    const r6 = (wf.radios && wf.radios['6g']) || { enabled: false, ssid: 'ZTE_U60Pro_6G', key: '', channel: 37, htmode: 'EHT320', txpower: 30 };
     const cc = wf.country_code || 'US';
     const countryOpts = [
       ['US', 'US · 美国 (6 GHz 320 MHz)'],
@@ -2589,7 +2717,7 @@
           <select id="wf-bw-${k}" class="ios-select">
             ${bwList.map(([v, l]) => `<option value="${v}" ${selBw === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}
           </select>
-          <input id="wf-tx-${k}" type="number" min="8" max="26" class="ios-input" value="${r.txpower || 20}" placeholder="dBm">
+          <input id="wf-tx-${k}" type="number" min="8" max="30" class="ios-input" value="${r.txpower || 30}" placeholder="dBm">
         </div>
       </section>
       `;
@@ -2739,7 +2867,7 @@
           key !== String(orig.key || '') ||
           channel !== origCh ||
           (origBw && htmode !== origBw) ||
-          txpower !== Number(orig.txpower || 20);
+          txpower !== Number(orig.txpower || 30);
 
         if (enabled || isEdited) {
           const ssidBytes = (typeof TextEncoder === 'function')
@@ -2751,8 +2879,8 @@
           if (encryption !== 'none' && (key.length < 8 || key.length > 63)) {
             return toast(`${bandNames[k]} 密码长度须为 8~63 位字符`, true);
           }
-          if (txRaw === '' || !Number.isFinite(txpower) || txpower < 8 || txpower > 26) {
-            return toast(`${bandNames[k]} 发射功率须在 8~26 dBm 之间`, true);
+          if (txRaw === '' || !Number.isFinite(txpower) || txpower < 8 || txpower > 30) {
+            return toast(`${bandNames[k]} 发射功率须在 8~30 dBm 之间`, true);
           }
         }
 
@@ -3878,6 +4006,7 @@
         if (!smsPushTab) {
           if (bcfg.wecom_enabled && bcfg.wecom_webhook) smsPushTab = 'wecom';
           else if (bcfg.tg_enabled && bcfg.tg_bot_token) smsPushTab = 'tg';
+          else if (bcfg.email_enabled && bcfg.email_to) smsPushTab = 'email';
           else if (bcfg.webhook_enabled && bcfg.webhook_url) smsPushTab = 'webhook';
           else if (bcfg.device_key) smsPushTab = 'bark';
           else smsPushTab = 'wecom';
@@ -3913,12 +4042,12 @@
                 <div class="row-between" style="margin-bottom:10px;">
                   <div>
                     <b style="font-size:14px;">多通道消息推送</b>
-                    <div class="muted" style="font-size:11.5px;">支持企业微信、TG、自定义 curl 链接与 Bark</div>
+                    <div class="muted" style="font-size:11.5px;">支持企业微信、TG、SMTP 邮件、Webhook 与 Bark</div>
                   </div>
                   <label class="ios-switch"><input type="checkbox" id="mp-en" ${bcfg.enabled ? 'checked' : ''}><span class="ios-slider"></span></label>
                 </div>
                 <div class="seg-bar" style="margin-bottom:10px;">
-                  ${[['wecom','企业微信'],['tg','TG'],['webhook','curl/Webhook'],['bark','Bark']].map(([k, l]) =>
+                  ${[['wecom','企微'],['tg','TG'],['email','邮件'],['webhook','Webhook'],['bark','Bark']].map(([k, l]) =>
                     `<button class="seg-btn ${smsPushTab === k ? 'active' : ''} mp-tab-btn" data-ptab="${k}">${l}</button>`
                   ).join('')}
                 </div>
@@ -3939,6 +4068,25 @@
                   <input id="mp-tg-token" class="ios-input" style="font-family:monospace;font-size:12.5px;margin-bottom:6px;" value="${esc(bcfg.tg_bot_token || '')}" placeholder="Bot Token (如 123456:ABC...)">
                   <input id="mp-tg-chatid" class="ios-input" style="font-family:monospace;font-size:12.5px;margin-bottom:6px;" value="${esc(bcfg.tg_chat_id || '')}" placeholder="Chat ID (个人或群组 -100...)">
                   <input id="mp-tg-api" class="ios-input" style="font-family:monospace;font-size:12.5px;" value="${esc(bcfg.tg_api_base || 'https://api.telegram.org')}" placeholder="API 地址 (默认 https://api.telegram.org)">
+                </div>
+
+                <div style="display:${smsPushTab === 'email' ? 'block' : 'none'};margin-bottom:10px;">
+                  <div class="row-between" style="margin-bottom:6px;font-size:13px;">
+                    <span>启用 SMTP 邮件推送</span>
+                    <label class="ios-switch"><input type="checkbox" id="mp-email-en" ${bcfg.email_enabled ? 'checked' : ''}><span class="ios-slider"></span></label>
+                  </div>
+                  <input id="mp-email-user" class="ios-input" style="font-family:monospace;font-size:12.5px;margin-bottom:6px;" value="${esc(bcfg.email_user || '')}" placeholder="发件邮箱账号 (如 xxx@qq.com / @163.com)">
+                  <input id="mp-email-pass" type="password" class="ios-input" style="font-family:monospace;font-size:12.5px;margin-bottom:6px;" value="${esc(bcfg.email_pass || '')}" placeholder="SMTP 授权码 / 密码">
+                  <input id="mp-email-to" class="ios-input" style="font-family:monospace;font-size:12.5px;margin-bottom:6px;" value="${esc(bcfg.email_to || '')}" placeholder="收件人邮箱 (多个以逗号分隔)">
+                  <div style="display:flex;gap:6px;">
+                    <input id="mp-email-host" class="ios-input" style="font-family:monospace;font-size:12px;flex:1;" value="${esc(bcfg.email_smtp_host || '')}" placeholder="SMTP 服务器 (留空自动识别)">
+                    <input id="mp-email-port" type="number" class="ios-input" style="font-family:monospace;font-size:12px;width:72px;" value="${esc(String(bcfg.email_smtp_port || 465))}" placeholder="465">
+                    <select id="mp-email-sec" class="ios-select" style="width:104px;padding:7px 8px;font-size:12px;">
+                      <option value="ssl" ${(!bcfg.email_security || bcfg.email_security === 'ssl') ? 'selected' : ''}>SSL 465</option>
+                      <option value="starttls" ${bcfg.email_security === 'starttls' ? 'selected' : ''}>STARTTLS</option>
+                      <option value="none" ${bcfg.email_security === 'none' ? 'selected' : ''}>无加密</option>
+                    </select>
+                  </div>
                 </div>
 
                 <div style="display:${smsPushTab === 'webhook' ? 'block' : 'none'};margin-bottom:10px;">
@@ -4041,6 +4189,13 @@
               tg_bot_token: tgTok,
               tg_chat_id: tgCid,
               tg_api_base: ((g('mp-tg-api') && g('mp-tg-api').value) || 'https://api.telegram.org').trim(),
+              email_enabled: !!(g('mp-email-en') && g('mp-email-en').checked),
+              email_user: ((g('mp-email-user') && g('mp-email-user').value) || '').trim(),
+              email_pass: ((g('mp-email-pass') && g('mp-email-pass').value) || '').trim(),
+              email_to: ((g('mp-email-to') && g('mp-email-to').value) || '').trim(),
+              email_smtp_host: ((g('mp-email-host') && g('mp-email-host').value) || '').trim(),
+              email_smtp_port: parseInt((g('mp-email-port') && g('mp-email-port').value) || '465', 10) || 465,
+              email_security: (g('mp-email-sec') && g('mp-email-sec').value) || 'ssl',
               webhook_enabled: !!(g('mp-wh-en') && g('mp-wh-en').checked),
               webhook_url: whUrl,
               webhook_method: (g('mp-wh-method') && g('mp-wh-method').value) || 'POST',
@@ -4053,6 +4208,17 @@
               auto_read_missed_call: !!(g('mp-read-mc') && g('mp-read-mc').checked)
             };
           };
+          const mpSecEl = document.getElementById('mp-email-sec');
+          if (mpSecEl) {
+            mpSecEl.onchange = () => {
+              const pEl = document.getElementById('mp-email-port');
+              if (pEl) {
+                if (mpSecEl.value === 'ssl' && (pEl.value === '587' || pEl.value === '25')) pEl.value = '465';
+                else if (mpSecEl.value === 'starttls' && (pEl.value === '465' || pEl.value === '25')) pEl.value = '587';
+                else if (mpSecEl.value === 'none' && (pEl.value === '465' || pEl.value === '587')) pEl.value = '25';
+              }
+            };
+          }
           document.querySelectorAll('.mp-tab-btn').forEach(tb => {
             tb.onclick = () => {
               if (!barkData) barkData = { ok: true, config: {} };
@@ -4228,8 +4394,20 @@
     return `${pct} · 电池供电 · ${vStr} · ${pwStr}`;
   }
 
+  function fmtHomeOcSub(prx, ipa) {
+    const mode = String((prx && prx.mode) || 'rule').toLowerCase();
+    const ipaOn = !!(ipa && ipa.active);
+    if (prx && prx.running) {
+      if (ipaOn && mode !== 'global') return `${mode.toUpperCase()} · IPA 硬件加速`;
+      return `${mode.toUpperCase()} 模式`;
+    }
+    return ipaOn ? 'IPA 硬件加速已启用' : `${mode.toUpperCase()} 模式`;
+  }
+
   function renderSys() {
     const sys = (state && state.system) || {};
+    const ipa = sys.ipa_accel || { supported: false, enabled: true, active: false, hw_rx_bytes: 0, hw_tx_bytes: 0 };
+    const prx = (state && state.proxy) || {};
     const p = (state && state.power) || {};
     const scr = sys.screen || { brightness: 65, timeout_sec: 60, lock_enabled: false, dt2w: true, theme: 0 };
     const rcm = Number((p.rev_chg_mode ?? p.reverse_charge_mode) || 0);
@@ -4336,6 +4514,29 @@
           <label class="ios-switch"><input type="checkbox" id="sc-dt" ${scr.dt2w ? 'checked' : ''}><span class="ios-slider"></span></label>
         </div>
         <button class="btn-primary full" id="sc-save-btn">保存屏幕设置</button>
+      </section>
+
+      <section class="card">
+        <div class="row-between" style="margin-bottom:8px;">
+          <h3 class="sec-title" style="margin:0;">Qualcomm IPA 硬件转发加速</h3>
+          <span class="badge ${!ipa.supported ? 'b-gray' : (ipa.active ? 'b-green' : (ipa.enabled ? 'b-amber' : 'b-gray'))}" id="ipa-acc-badge">${!ipa.supported ? '当前内核不支持' : (ipa.active ? 'IPAv5.5 + WDI3 运行中' : (ipa.enabled ? '待就绪' : '软件转发'))}</span>
+        </div>
+        <div class="seg-bar" style="margin-bottom:8px;">
+          <button class="seg-btn ${ipa.enabled !== false ? 'active' : ''} ipa-acc-btn" data-ipa="1" ${!ipa.supported ? 'disabled' : ''}>IPA 硬件加速</button>
+          <button class="seg-btn ${ipa.enabled === false ? 'active' : ''} ipa-acc-btn" data-ipa="0" ${!ipa.supported ? 'disabled' : ''}>纯软件转发</button>
+        </div>
+        <div class="muted" style="line-height:1.65;" id="ipa-acc-desc">
+          ${!ipa.supported
+            ? '当前运行内核未暴露 /dev/ipa 接口，系统自动运行于标准 Linux 软件转发模式。'
+            : (ipa.active
+                ? `国内直连 IPv4/IPv6 流量由 SDX75 IPAv5.5 与 WCN7851 WDI3 (${esc(ipa.wdi3_config || '0x6d')}) 硬件直通卸载，海外流量继续经 OpenClash TPROXY (${esc((prx.mode || 'rule').toUpperCase())}) 透明分流。`
+                : '已切换至 Linux 内核软件网桥转发模式 (gIPAConfig=0)。')}
+        </div>
+        ${ipa.supported ? `
+        <div class="row-between" style="margin-top:10px;padding-top:10px;border-top:1px solid rgba(148,163,184,0.12);font-size:12.5px;">
+          <span class="muted">硬件卸载流量 (↓ / ↑)</span>
+          <b id="ipa-hw-bytes">↓ ${fmtBytes(ipa.hw_rx_bytes || 0)} · ↑ ${fmtBytes(ipa.hw_tx_bytes || 0)}</b>
+        </div>` : ''}
       </section>
 
       <section class="card">
@@ -4559,6 +4760,33 @@
         saveBtn.disabled = false;
       }
     };
+    document.querySelectorAll('.ipa-acc-btn').forEach(btn => {
+      btn.onclick = async () => {
+        const want = btn.dataset.ipa === '1';
+        const curIpa = ((state && state.system && state.system.ipa_accel) || {});
+        if (!curIpa.supported) return;
+        document.querySelectorAll('.ipa-acc-btn').forEach(b => { b.disabled = true; });
+        toast(want ? '正在启用 IPAv5.5 + WDI3 硬件加速并重载无线管道...' : '正在切换至软件转发模式...');
+        try {
+          const r = await api('ipa_accel_set', { enabled: want });
+          if (r && r.ok !== false) {
+            if (state) {
+              if (!state.system) state.system = {};
+              state.system.ipa_accel = r;
+            }
+            toast(want ? '已启用 Qualcomm IPAv5.5 硬件转发加速' : '已切换至纯软件网桥转发');
+            renderSys();
+            setTimeout(() => pollStatus(false), 1800);
+          } else {
+            toast((r && r.error) || '切换 IPA 硬件加速失败', true);
+            document.querySelectorAll('.ipa-acc-btn').forEach(b => { b.disabled = false; });
+          }
+        } catch (e) {
+          if (!e || e.message !== 'AUTH') toast('切换 IPA 硬件加速失败', true);
+          document.querySelectorAll('.ipa-acc-btn').forEach(b => { b.disabled = false; });
+        }
+      };
+    });
     document.getElementById('sys-at-btn').onclick = async () => {
       const cmd = document.getElementById('sys-at-in').value.trim();
       const pre = document.getElementById('sys-at-out');
@@ -4749,8 +4977,9 @@
     try {
       nbrData = await api('neighbors');
       if (curTab !== 'cell' || cellSub !== 'nbr') return;
-      if (nbrData && nbrData.sweeping) nbrSweepOptimisticUntil = 0;
-      const isSw = !!(nbrData && nbrData.sweeping) || (Date.now() < nbrSweepOptimisticUntil);
+      const blocked = nbrBlockedText(nbrData);
+      if (blocked || (nbrData && nbrData.sweeping)) nbrSweepOptimisticUntil = 0;
+      const isSw = !blocked && (!!(nbrData && nbrData.sweeping) || (Date.now() < nbrSweepOptimisticUntil));
       const box = document.getElementById('nbr-list');
       const meta = document.getElementById('nbr-meta');
       if (box && Date.now() >= nbrHoldUntil) {
@@ -4758,7 +4987,9 @@
         bindNbrLockBtns();
       }
       if (meta && nbrData) {
-        if (isSw) {
+        if (blocked) {
+          meta.textContent = blocked;
+        } else if (isSw) {
           meta.textContent = (nbrData && nbrData.sweep_step) || '正在启动全频段深度扫频...';
         } else {
           const ic = nbrData.inter_count ?? 0;
@@ -4769,8 +5000,10 @@
         }
       }
       const sbtn = document.getElementById('nbr-sweep-btn');
+      const toggle = document.getElementById('nbr-toggle-btn');
+      if (toggle && nbrData) toggle.disabled = nbrStreaming && !!nbrData.busy;
       if (sbtn && nbrData) {
-        sbtn.disabled = isSw;
+        sbtn.disabled = isSw || !!blocked;
         sbtn.textContent = isSw ? '扫描中...' : '全频扫描';
       }
       patchNbrLockBanner();

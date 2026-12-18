@@ -56,7 +56,7 @@ config radio 'radio_2g'
 \toption encryption 'sae-mixed'
 \toption channel '11'
 \toption htmode 'EHT40'
-\toption txpower '23'
+\toption txpower '30'
 \toption hidden '0'
 
 config radio 'radio_5g'
@@ -66,7 +66,7 @@ config radio 'radio_5g'
 \toption encryption 'sae-mixed'
 \toption channel '36'
 \toption htmode 'EHT80'
-\toption txpower '22'
+\toption txpower '30'
 \toption hidden '0'
 
 config radio 'radio_6g'
@@ -76,7 +76,7 @@ config radio 'radio_6g'
 \toption encryption 'sae'
 \toption channel '37'
 \toption htmode 'EHT320'
-\toption txpower '20'
+\toption txpower '30'
 \toption pwr_type '0'
 \toption hidden '0'
 
@@ -160,6 +160,8 @@ REQUIRED_BINS = {
     "usr/libexec/u60-qmi-diag": BIN_DIR / "u60-qmi-diag",
     "usr/libexec/u60-voiced": BIN_DIR / "u60-voiced",
     "usr/libexec/u60-lpac": BIN_DIR / "u60-lpac",
+    "usr/libexec/u60-smtp-send": BIN_DIR / "u60-smtp-send",
+    "usr/lib/libu60_ipacm_shim.so": BIN_DIR / "libu60_ipacm_shim.so",
     "usr/libexec/luci-speedtest/better-speedtest": BIN_DIR / "better-speedtest",
     "usr/bin/unshare": BIN_DIR / "unshare",
 }
@@ -271,6 +273,8 @@ def main():
 
     new_symlinks = {
         "etc/rc.d/S18u60-kmods": "../init.d/u60-kmods",
+        "etc/rc.d/S19u60-ipacm": "../init.d/u60-ipacm",
+        "etc/rc.d/K85u60-ipacm": "../init.d/u60-ipacm",
         "etc/rc.d/S22u60-wifi": "../init.d/u60-wifi",
         "etc/rc.d/K20u60-wifi": "../init.d/u60-wifi",
         "etc/rc.d/S25u60-5g": "../init.d/u60-5g",
@@ -361,6 +365,20 @@ def main():
                 if mc.islnk():
                     lnk = mc.linkname.removeprefix("./")
                     mc.linkname = f"./rootfs/{lnk}"
+                if not mc.issym():
+                    perm = mc.mode & 0o777
+                    if mc.isdir():
+                        mc.mode &= ~0o2000
+                        if perm == 0o770 or rel in {
+                            "bin", "sbin", "lib", "usr", "usr/bin", "usr/sbin",
+                            "usr/lib", "usr/libexec", "usr/share", "etc", "www", "rom",
+                        }:
+                            mc.mode = (mc.mode & ~0o777) | 0o755
+                    elif mc.isfile():
+                        if perm == 0o770:
+                            mc.mode = (mc.mode & ~0o777) | 0o755
+                        elif perm == 0o660:
+                            mc.mode = (mc.mode & ~0o777) | 0o644
                 if mc.isdir():
                     seen_rootfs_dirs.add(rel)
                 if mc.isfile():
